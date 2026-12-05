@@ -1,0 +1,6 @@
+codexion
+*.o
+obj/
+a.out
+
+DESIGN.md

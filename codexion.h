@@ -2,40 +2,145 @@
 # define CODEXION_H
 
 # include <pthread.h>
+# include <stdio.h>
+# include <stdlib.h>
+# include <string.h>
+# include <unistd.h>
+# include <limits.h>
+# include <sys/time.h>
+
+# define SCH_FIFO 0
+# define SCH_EDF 1
+
+# define MSG_TAKE "has taken a dongle"
+# define MSG_COMPILE "is compiling"
+# define MSG_DEBUG "is debugging"
+# define MSG_REFACTOR "is refactoring"
+# define MSG_BURNOUT "burned out"
+
+# define WAIT_STEP_MS 1
+# define MONITOR_STEP_US 500
+# define SLEEP_STEP_US 500
+
+typedef struct s_req
+{
+	int		coder_id;
+	long	key;
+	long	ticket;
+}	t_req;
+
+typedef struct s_heap
+{
+	t_req	*data;
+	int		size;
+	int		cap;
+}	t_heap;
 
 typedef struct s_dongle
 {
-    pthread_mutex_t     lock;
-    pthread_cond_t      cond;
-    int                 in_use;
-    long                available_at;
-}   t_dongle;
-
-typedef struct s_coder
-{
-    int    id;
-    pthread_t       thread;
-    t_dongle        *left;
-    t_dongle        *right;
-    long            last_compile;
-    pthread_mutex_t state_lock;
-}   t_corder;
+	pthread_mutex_t	lock;
+	pthread_cond_t	cond;
+	int				in_use;
+	long			available_at;
+	t_heap			queue;
+}	t_dongle;
 
 typedef struct s_config
 {
-    int     num_coders;
-    long    time_burn;
-    long    time_compile;
-    long    time_debug;
-    long    time_refactor;
-    int     num_compiles;
-    long    time_cooldown;
-    int     schedule;
-}   t_config;
+	int		n_coders;
+	long	t_burnout;
+	long	t_compile;
+	long	t_debug;
+	long	t_refactor;
+	int		n_compiles;
+	long	t_cooldown;
+	int		scheduler;
+}	t_config;
 
+typedef struct s_sim	t_sim;
 
+typedef struct s_coder
+{
+	int				id;
+	pthread_t		thread;
+	t_dongle		*first;
+	t_dongle		*second;
+	long			last_compile_start;
+	int				compile_count;
+	pthread_mutex_t	state_lock;
+	t_sim			*sim;
+}	t_coder;
 
-int parse_args(int argc, char **argv, t_config *configs);
+struct s_sim
+{
+	t_config		cfg;
+	long			start;
+	int				stop;
+	pthread_mutex_t	stop_lock;
+	pthread_mutex_t	print_lock;
+	long			next_ticket;
+	pthread_mutex_t	ticket_lock;
+	t_dongle		*dongles;
+	t_coder			*coders;
+	pthread_t		monitor;
+};
 
+int		start_threads(t_sim *sim);
 
-# endif
+int		args_validator(int argc, char **argv, t_config *configs);
+int		check_digit(char **argv);
+void	parse_args(char **argv, t_config *configs);
+
+int		output_error_msg(char *msg, char *arg);
+int		print_usage(void);
+
+int		parse_scheduler(char *s);
+long	scheduler_key(int scheduler, long deadline, long ticket);
+
+int		init_sim(t_sim *sim);
+int		init_locks(t_sim *sim);
+int		init_dongles(t_sim *sim);
+int		init_one_dongle(t_dongle *d);
+int		init_coders(t_sim *sim);
+
+void	destroy_locks(t_sim *sim, int n);
+void	destroy_dongles(t_sim *sim, int n);
+void	destroy_coders(t_sim *sim, int n);
+void	cleanup_sim(t_sim *sim);
+
+long	get_time_ms(void);
+void	smart_sleep(t_sim *sim, long ms);
+void	make_timeout(struct timespec *ts, long ms);
+
+int		is_stopped(t_sim *sim);
+void	set_stop(t_sim *sim);
+void	print_log(t_coder *c, char *msg);
+void	print_compile_start(t_coder *c);
+void	announce_burnout(t_sim *sim, int id);
+
+int		heap_init(t_heap *h, int cap);
+void	heap_free(t_heap *h);
+int		heap_push(t_heap *h, t_req req);
+void	heap_pop(t_heap *h);
+t_req	*heap_top(t_heap *h);
+
+int		req_less(t_req *a, t_req *b);
+void	sift_up(t_heap *h, int i);
+void	sift_down(t_heap *h, int i);
+void	swap_req(t_req *a, t_req *b);
+
+int		request_dongles(t_coder *c);
+void	enqueue_request(t_coder *c, long deadline);
+int		can_take(t_coder *c);
+void	take_both(t_coder *c);
+void	release_dongles(t_coder *c);
+
+void	*coder_routine(void *arg);
+void	*solo_routine(t_coder *c);
+int		do_compile(t_coder *c);
+void	do_refactor(t_coder *c);
+
+void	*monitor_routine(void *arg);
+int		check_coder(t_coder *c, int *all_done);
+
+#endif

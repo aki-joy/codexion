@@ -3,16 +3,20 @@
 /*                                                        :::      ::::::::   */
 /*   codexion.c                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: atajima <atajima@student.42tokyo.jp>       +#+  +:+       +#+        */
+/*   By: akihiro <akihiro@student.42.fr>            +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/10/20 17:58:32 by atajima           #+#    #+#             */
-/*   Updated: 2026/10/20 18:05:52 by atajima          ###   ########.fr       */
+/*   Updated: 2026/11/30 21:13:18 by akihiro          ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #include "codexion.h"
 
-int main(int argc, char **argv)
+int	main(int argc, char **argv)
 {
-    if (parse)
+	t_config	config;
+
+	if (args_validator(argc, argv, &config))
+		return (1);
+	return (0);
 }
