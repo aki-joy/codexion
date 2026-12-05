@@ -1,0 +1,67 @@
+/* ************************************************************************** */
+/*                                                                            */
+/*                                                        :::      ::::::::   */
+/*   heap_utils.c                                       :+:      :+:    :+:   */
+/*                                                    +:+ +:+         +:+     */
+/*   By: atajima <atajima@student.42tokyo.jp>       +#+  +:+       +#+        */
+/*                                                +#+#+#+#+#+   +#+           */
+/*   Created: 2026/12/05 15:27:09 by atajima           #+#    #+#             */
+/*   Updated: 2026/12/05 15:27:10 by atajima          ###   ########.fr       */
+/*                                                                            */
+/* ************************************************************************** */
+
+#include "codexion.h"
+
+int	req_less(t_req *a, t_req *b)
+{
+	if (a->key < b->key)
+		return (1);
+	if (a->key > b->key)
+		return (0);
+	return (a->ticket < b->ticket);
+}
+
+void	swap_req(t_req *a, t_req *b)
+{
+	t_req	tmp;
+
+	tmp = *a;
+	*a = *b;
+	*b = tmp;
+}
+
+void	sift_up(t_heap *h, int i)
+{
+	int	parent;
+
+	while (i > 0)
+	{
+		parent = (i - 1) / 2;
+		if (!req_less(&h->data[i], &h->data[parent]))
+			return ;
+		swap_req(&h->data[i], &h->data[parent]);
+		i = parent;
+	}
+}
+
+void	sift_down(t_heap *h, int i)
+{
+	int	l;
+	int	r;
+	int	m;
+
+	while (1)
+	{
+		l = 2 * i + 1;
+		r = 2 * i + 2;
+		m = i;
+		if (l < h->size && req_less(&h->data[l], &h->data[m]))
+			m = l;
+		if (r < h->size && req_less(&h->data[r], &h->data[m]))
+			m = r;
+		if (m == i)
+			return ;
+		swap_req(&h->data[i], &h->data[m]);
+		i = m;
+	}
+}
