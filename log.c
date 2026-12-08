@@ -6,7 +6,7 @@
 /*   By: atajima <atajima@student.42tokyo.jp>       +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/12/05 01:21:55 by atajima           #+#    #+#             */
-/*   Updated: 2026/12/05 14:32:08 by atajima          ###   ########.fr       */
+/*   Updated: 2026/12/08 17:46:56 by atajima          ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -21,12 +21,14 @@ int	is_stopped(t_sim *sim)
 	pthread_mutex_unlock(&sim->stop_lock);
 	return (stopped);
 }
+
 void	set_stop(t_sim *sim)
 {
 	pthread_mutex_lock(&sim->stop_lock);
 	sim->stop = 1;
 	pthread_mutex_unlock(&sim->stop_lock);
 }
+
 void	print_log(t_coder *c, char *msg)
 {
 	t_sim	*sim;
@@ -41,6 +43,7 @@ void	print_log(t_coder *c, char *msg)
 	}
 	pthread_mutex_unlock(&sim->print_lock);
 }
+
 void	print_compile_start(t_coder *c)
 {
 	t_sim	*sim;
@@ -57,9 +60,10 @@ void	print_compile_start(t_coder *c)
 	}
 	pthread_mutex_unlock(&sim->print_lock);
 }
+
 void	announce_burnout(t_sim *sim, int id)
 {
-	long ts;
+	long	ts;
 
 	pthread_mutex_lock(&sim->print_lock);
 	set_stop(sim);
