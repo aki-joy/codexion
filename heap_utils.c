@@ -65,3 +65,20 @@ void	sift_down(t_heap *h, int i)
 		i = m;
 	}
 }
+
+void	heap_remove(t_heap *h, int coder_id)
+{
+	int	i;
+
+	i = 0;
+	while (i < h->size && h->data[i].coder_id != coder_id)
+		i++;
+	if (i == h->size)
+		return ;
+	h->size--;
+	if (i == h->size)
+		return ;
+	h->data[i] = h->data[h->size];
+	sift_down(h, i);
+	sift_up(h, i);
+}

@@ -18,13 +18,13 @@ int	init_sim(t_sim *sim)
 		return (1);
 	if (init_dongles(sim))
 	{
-		destroy_locks(sim, 3);
+		destroy_locks(sim, 4);
 		return (1);
 	}
 	if (init_coders(sim))
 	{
 		destroy_dongles(sim, sim->cfg.n_coders);
-		destroy_locks(sim, 3);
+		destroy_locks(sim, 4);
 		return (1);
 	}
 	return (0);
@@ -44,6 +44,11 @@ int	init_locks(t_sim *sim)
 	if (pthread_mutex_init(&sim->ticket_lock, NULL) != 0)
 	{
 		destroy_locks(sim, 2);
+		return (output_error_msg("mutex init failed", NULL));
+	}
+	if (pthread_mutex_init(&sim->table_lock, NULL) != 0)
+	{
+		destroy_locks(sim, 3);
 		return (output_error_msg("mutex init failed", NULL));
 	}
 	return (0);
@@ -73,18 +78,5 @@ int	init_one_dongle(t_dongle *d)
 {
 	d->in_use = 0;
 	d->available_at = 0;
-	if (pthread_mutex_init(&d->lock, NULL) != 0)
-		return (output_error_msg("mutex init failed", NULL));
-	if (pthread_cond_init(&d->cond, NULL) != 0)
-	{
-		pthread_mutex_destroy(&d->lock);
-		return (output_error_msg("cond init failed", NULL));
-	}
-	if (heap_init(&d->queue, 2))
-	{
-		pthread_cond_destroy(&d->cond);
-		pthread_mutex_destroy(&d->lock);
-		return (1);
-	}
-	return (0);
+	return (heap_init(&d->queue, 2));
 }

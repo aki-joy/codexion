@@ -14,9 +14,58 @@
 
 int	main(int argc, char **argv)
 {
-	t_config	config;
+	t_sim	sim;
+	int		ret;
 
-	if (args_validator(argc, argv, &config))
+	memset(&sim, 0, sizeof(sim));
+	if (args_validator(argc, argv, &sim.cfg))
 		return (1);
+	if (sim.cfg.n_compiles == 0)
+		return (0);
+	if (init_sim(&sim))
+		return (1);
+	ret = start_threads(&sim);
+	cleanup_sim(&sim);
+	return (ret);
+}
+
+int	start_threads(t_sim *sim)
+{
+	int	i;
+
+	sim->start = get_time_ms();
+	i = 0;
+	while (i < sim->cfg.n_coders)
+	{
+		sim->coders[i].last_compile_start = sim->start;
+		if (pthread_create(&sim->coders[i].thread, NULL,
+				coder_routine, &sim->coders[i]) != 0)
+		{
+			set_stop(sim);
+			join_coders(sim, i);
+			return (output_error_msg("pthread_create failed", NULL));
+		}
+		i++;
+	}
+	if (pthread_create(&sim->monitor, NULL, monitor_routine, sim) != 0)
+	{
+		set_stop(sim);
+		join_coders(sim, sim->cfg.n_coders);
+		return (output_error_msg("pthread_create failed", NULL));
+	}
+	join_coders(sim, sim->cfg.n_coders);
+	pthread_join(sim->monitor, NULL);
 	return (0);
+}
+
+void	join_coders(t_sim *sim, int n)
+{
+	int	i;
+
+	i = 0;
+	while (i < n)
+	{
+		pthread_join(sim->coders[i].thread, NULL);
+		i++;
+	}
 }

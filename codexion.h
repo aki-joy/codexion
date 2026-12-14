@@ -30,7 +30,7 @@
 # define MSG_REFACTOR "is refactoring"
 # define MSG_BURNOUT "burned out"
 
-# define WAIT_STEP_MS 1
+# define WAIT_STEP_US 500
 # define MONITOR_STEP_US 500
 # define SLEEP_STEP_US 500
 
@@ -50,8 +50,6 @@ typedef struct s_heap
 
 typedef struct s_dongle
 {
-	pthread_mutex_t	lock;
-	pthread_cond_t	cond;
 	int				in_use;
 	long			available_at;
 	t_heap			queue;
@@ -92,6 +90,7 @@ struct s_sim
 	pthread_mutex_t	print_lock;
 	long			next_ticket;
 	pthread_mutex_t	ticket_lock;
+	pthread_mutex_t	table_lock;
 	t_dongle		*dongles;
 	t_coder			*coders;
 	pthread_t		monitor;
@@ -113,7 +112,7 @@ int		print_usage(void);
 /* scheduler.c */
 int		parse_scheduler(char *s);
 long	scheduler_key(int scheduler, long deadline, long ticket);
-void	enqueue_request(t_coder *c, long deadline);
+t_req	new_request(t_coder *c, long deadline);
 
 /* init.c */
 int		init_sim(t_sim *sim);
@@ -134,7 +133,6 @@ void	cleanup_sim(t_sim *sim);
 /* time.c */
 long	get_time_ms(void);
 void	smart_sleep(t_sim *sim, long ms);
-void	make_timeout(struct timespec *ts, long ms);
 
 /* log.c */
 int		is_stopped(t_sim *sim);
@@ -155,12 +153,13 @@ int		req_less(t_req *a, t_req *b);
 void	sift_up(t_heap *h, int i);
 void	sift_down(t_heap *h, int i);
 void	swap_req(t_req *a, t_req *b);
+void	heap_remove(t_heap *h, int coder_id);
 
 /* dongle.c */
 int		request_dongles(t_coder *c);
-int		wait_turn(t_coder *c);
+int		wait_dongles(t_coder *c);
 int		can_take(t_coder *c);
-void	take_both(t_coder *c);
+int		is_ready(t_coder *c, long now);
 void	release_dongles(t_coder *c);
 
 /* coder.c */

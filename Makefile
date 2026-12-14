@@ -3,7 +3,8 @@ CC		= cc
 CFLAGS	= -Wall -Wextra -Werror -pthread
 
 SRCS	= codexion.c parse.c error_msg.c scheduler.c init.c init_coders.c \
-		  cleanup.c time.c log.c heap.c heap_utils.c monitor.c
+		  cleanup.c time.c log.c heap.c heap_utils.c monitor.c \
+		  dongle.c coder.c
 OBJS	= $(SRCS:.c=.o)
 
 all: $(NAME)

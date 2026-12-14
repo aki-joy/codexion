@@ -20,6 +20,8 @@ void	destroy_locks(t_sim *sim, int n)
 		pthread_mutex_destroy(&sim->print_lock);
 	if (n >= 3)
 		pthread_mutex_destroy(&sim->ticket_lock);
+	if (n >= 4)
+		pthread_mutex_destroy(&sim->table_lock);
 }
 
 void	destroy_dongles(t_sim *sim, int n)
@@ -29,8 +31,6 @@ void	destroy_dongles(t_sim *sim, int n)
 	i = 0;
 	while (i < n)
 	{
-		pthread_mutex_destroy(&sim->dongles[i].lock);
-		pthread_cond_destroy(&sim->dongles[i].cond);
 		heap_free(&sim->dongles[i].queue);
 		i++;
 	}
@@ -56,5 +56,5 @@ void	cleanup_sim(t_sim *sim)
 {
 	destroy_coders(sim, sim->cfg.n_coders);
 	destroy_dongles(sim, sim->cfg.n_coders);
-	destroy_locks(sim, 3);
+	destroy_locks(sim, 4);
 }

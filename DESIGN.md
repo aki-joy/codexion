@@ -50,7 +50,7 @@
 ```
 main(codexion.c)
  ├─ args_validator   引数パース & バリデーション
- ├─ init_sim         sim / dongles / coders / mutex / cond を初期化
+ ├─ init_sim         sim / dongles / coders / mutex を初期化
  ├─ start_threads    開始時刻を決めて、coder × N と monitor を起動・join
  └─ cleanup_sim      destroy / free
 ```
@@ -61,7 +61,7 @@ main(codexion.c)
 |---|---|---|
 | coder → monitor | `last_compile_start`, `compile_count` | coder の `state_lock` で守った値を monitor が毎周読む |
 | monitor → coder | 「止まれ」 | `sim->stop` フラグ(`stop_lock`)。coder は各段階で確認 |
-| coder ↔ coder | dongle の空き | dongle の `lock` + `cond` + heap(待ち行列) |
+| coder ↔ coder | dongle の空き | `table_lock`(dongle 全体で 1 本)+ dongle ごとの heap(待ち行列) |
 
 ---
 
@@ -83,7 +83,7 @@ codexion/
 ├── init.c             sim 全体・共有 mutex・dongle の初期化   (作成済み)
 ├── init_coders.c      coder の初期化                          (作成済み)
 ├── cleanup.c          destroy / free                          (作成済み)
-├── time.c             時刻取得、sleep、timedwait 用の時刻     (作成済み)
+├── time.c             時刻取得、sleep                         (作成済み)
 ├── log.c              ログ出力、停止フラグ                    (作成済み)
 ├── heap.c             heap の公開 API                         (作成済み)
 ├── heap_utils.c       heap の比較・sift                       (作成済み)
@@ -100,25 +100,22 @@ codexion/
 
 ## 3. dongle の取得(一番大事なところ)
 
-### 方針:2 本を同時に取る(all-or-nothing)+ 全員共通の優先度キー
+### 方針:2 本を同時に取る(all-or-nothing)+ 優先度の高い「すぐ取れる」隣人には譲る
+
+dongle の状態(`in_use` / `available_at` / heap)は、**dongle 全体で 1 本の `table_lock`** で守る。自分の 2 本と、隣人の状態を 1 回の lock でまとめて見られるようにするため(理由は下の「変更の経緯」)。
 
 1. **リクエスト発行**(1 回の compile につき 1 回だけ)
-   - `state_lock` で deadline(`last_compile_start + t_burnout`)を読んでおく(dongle の lock を取る **前** に)。
-   - `first->lock` → `second->lock` の順で lock。
-   - `ticket_lock` で `ticket = next_ticket++`。
-   - `key = scheduler_key(scheduler, deadline, ticket)`(4.11)。
-   - `first` と `second` の **両方の heap** に同じ `t_req` を push。
-2. **取得待ちループ**(lock を持ったまま入る)
+   - `state_lock` で deadline(`last_compile_start + t_burnout`)を読んでおく(`table_lock` を取る **前** に)。
+   - `table_lock` を取る → `new_request`(4.11)で ticket と key を決める → `first` と `second` の **両方の heap** に同じ `t_req` を push → unlock。
+2. **取得待ちループ**(`table_lock` を取って確認 → だめなら unlock して `usleep(WAIT_STEP_US)`)
    - 以下を **すべて** 満たせば取得:
-     - 両方の heap の先頭が自分
-     - 両方とも `in_use == 0`
-     - 両方とも `now >= available_at`
-   - 取得するとき:両 heap から pop、両方 `in_use = 1`、unlock して終了。
-   - 満たさないとき:`second` を unlock し、`first->cond` で `pthread_cond_timedwait`(最大 1ms)。起きたら `second` を lock し直し、停止フラグを確認して再チェック。
+     - 自分の 2 本が両方とも `in_use == 0` かつ `now >= available_at`(= 自分が「すぐ取れる」)
+     - 2 本それぞれの heap の先頭が、自分か、**今すぐには取れない** 隣人
+   - 取得するとき:両 heap から **自分のリクエストを** 取り除く(`heap_remove`。先頭が隣人のこともあるので `heap_pop` は使わない)、両方 `in_use = 1`。
 3. **返却**
-   - `first` → `second` の順で lock。
-   - 両方 `in_use = 0`、`available_at = now + t_cooldown`。
-   - unlock して、両方の `cond` を `pthread_cond_broadcast`。
+   - `table_lock` の中で両方 `in_use = 0`、`available_at = now + t_cooldown`。
+
+cond は使わない。待ちは 0.5ms ごとの polling にした(`pthread_cond_timedwait` の内部で helgrind が誤検知を出すため)。
 
 ### 優先度の比較(heap は「小さい方が先」だけを知っている)
 
@@ -135,10 +132,17 @@ heap とスケジューラは分けてある。**方式を変えても heap の�
 ### なぜデッドロックしないか(README にもそのまま使う)
 
 - **Hold and wait を崩している**:1 本だけ持って待つことがない(2 本同時か 0 本)。
-- **循環待ちを崩している**:dongle の mutex は常に index の小さい順に取る。
-- **liveness**:key は全員共通の順序。そのため、待っている coder のうち一番優先度が高い者は、自分の 2 つの heap どちらでも先頭にいる。今使っている coder は compile が終われば必ず返却するので、先頭の coder はいずれ必ず取れる。→ 全体として必ず前に進む。
-- **cooldown**:`available_at` で管理。timedwait の timeout で時間経過後に再チェックされる。
-- **停止の伝達**:sleep は 0.5ms 刻み、dongle 待ちは 1ms 刻みで停止フラグを見るので、全スレッドがすぐ抜けて join できる。
+- **dongle 用の mutex は 1 本だけ**:dongle 同士の lock 順序の問題が起きない。
+- **liveness**:「すぐ取れる」coder のうち一番優先度が高い者は、誰にも譲る必要がないので必ず取れる。使用中の coder は compile が終われば必ず返却する。→ 全体として必ず前に進む。
+- **優先度の扱い**:先頭の隣人が「今すぐ取れる」なら必ず譲る。譲らないのは、隣人がもう 1 本を待っていてどうせ取れないときだけ(そのとき待たせても、隣人は 1 ms も早くならない)。
+- **cooldown**:`available_at` で管理。0.5ms ごとの再確認で、時間が来れば取れる。
+- **停止の伝達**:sleep も dongle 待ちも 0.5ms 刻みで停止フラグを見るので、全スレッドがすぐ抜けて join できる。
+
+### 変更の経緯(2026/12/14)
+
+1. **最初の案(両方の heap の先頭のときだけ取る)**:先頭の人が隣の dongle を待っていると、その後ろが全員止まる(coder 2 が dongle 1 待ち → dongle 2 の先頭が coder 2 なので coder 3 も待つ → …)。結果、同時に compile できるのが常に 1 人になり、`5 3000 200 200 200 10 400` で burnout した。
+2. **1 本ずつ取る案**:直列化は解消したが、dongle ごとに判断するため、別の dongle を先に取りに行っている隣人の古いリクエストが見えず、新しいリクエストに追い越される。cooldown で 2 本が同時に空くタイミングで不公平が出て、やはり burnout した。
+3. **今の案**:`table_lock` 1 本で両隣まで一度に見て判断する。
 
 ---
 
@@ -218,13 +222,12 @@ configs->scheduler = parse_scheduler(argv[8]);
 - `print_compile_start` を分けた理由:評価シートに「every "is compiling" line is **immediately** preceded by exactly two "has taken a dongle" lines for the same coder」とある。`print_log` を 3 回呼ぶと、その間に他の coder のログが入る可能性がある。1 回の lock で 3 行出せば、間に何も入らない。
 - `announce_burnout` は `print_lock` の中で stop を立てる。以後 `print_log` / `print_compile_start` は何も出さないので、**burned out が必ず最後の行になる**。
 
-### 4.5 `time.c`(3 関数)— 作成済み
+### 4.5 `time.c`(2 関数)— 作成済み
 
 | 関数 | 役割 |
 |---|---|
 | `long get_time_ms(void)` | `gettimeofday` → `tv_sec * 1000 + tv_usec / 1000` |
 | `void smart_sleep(t_sim *sim, long ms)` | `end = now + ms`。`now < end && !is_stopped(sim)` の間 `usleep(SLEEP_STEP_US)` |
-| `void make_timeout(struct timespec *ts, long ms)` | 「今 + ms」の絶対時刻を作る(`pthread_cond_timedwait` 用)。`tv_nsec >= 1000000000` なら繰り上げる |
 
 ### 4.6 `init.c`(4 関数)/ `init_coders.c`(2 関数)— 作成済み
 
@@ -233,14 +236,13 @@ configs->scheduler = parse_scheduler(argv[8]);
 | 関数 | ファイル | 役割 |
 |---|---|---|
 | `int init_sim(t_sim *sim)` | init.c | `init_locks` → `init_dongles` → `init_coders`。どこかで失敗したら、それまでの段階を戻して 1 を返す(1 を返したときは何も残っていないので、main は `cleanup_sim` を呼ばない) |
-| `int init_locks(t_sim *sim)` | init.c | `stop = 0`、`next_ticket = 0`。`stop_lock` → `print_lock` → `ticket_lock` の順で init。`k` 個目で失敗したら `destroy_locks(sim, k)` |
+| `int init_locks(t_sim *sim)` | init.c | `stop = 0`、`next_ticket = 0`。`stop_lock` → `print_lock` → `ticket_lock` → `table_lock` の順で init。`k` 個目で失敗したら `destroy_locks(sim, k)` |
 | `int init_dongles(t_sim *sim)` | init.c | `dongles` を N 個 malloc → 各要素を `init_one_dongle`。`i` 番目で失敗したら `destroy_dongles(sim, i)`(i 番目は自分で片付け済みなので `i + 1` ではない) |
-| `int init_one_dongle(t_dongle *d)` | init.c | `in_use = 0`、`available_at = 0`。`lock` → `cond` → `heap_init(cap 2)`。途中で失敗したら、その dongle の分だけ逆順に戻す |
+| `int init_one_dongle(t_dongle *d)` | init.c | `in_use = 0`、`available_at = 0`、`heap_init(cap 2)` |
 | `int init_coders(t_sim *sim)` | init_coders.c | `coders` を N 個 malloc → 各要素を `init_one_coder`。`i` 人目で失敗したら `destroy_coders(sim, i)` |
 | `int init_one_coder(t_sim *sim, int i)` | init_coders.c | `id = i + 1`、`sim`、`compile_count = 0`、`last_compile_start = 0`、`first` / `second` を設定 → `state_lock` を init |
 
-- エラーメッセージは、失敗に気づいた関数(mutex / cond の init、malloc、`heap_init`)だけが出す。
-- `pthread_cond_init` の属性は NULL(デフォルトの `CLOCK_REALTIME`)。`make_timeout` が `gettimeofday` で時刻を作るので、基準がそろう。
+- エラーメッセージは、失敗に気づいた関数(mutex の init、malloc、`heap_init`)だけが出す。
 - `last_compile_start` の本当の値(`sim->start`)は `start_threads` で入れる。
 
 dongle の割り当て(coder index `i`):
@@ -257,16 +259,16 @@ if (i == N - 1)                  ← (i + 1) % N が i より小さくなるの�
 
 - N = 5:1(D0,D1)、2(D1,D2)、3(D2,D3)、4(D3,D4)、5(D0,D4)
 - N = 2:1(D0,D1)、2(D0,D1)
-- N = 1:`first == second`(D0)。この場合は coder.c の 1 人用ルートで処理する(同じ mutex を 2 回 lock しないように)。
+- N = 1:`first == second`(D0)。この場合は coder.c の 1 人用ルートで処理する(1 本しかないので compile できない)。
 
 ### 4.7 `cleanup.c`(4 関数)— 作成済み
 
 | 関数 | 役割 |
 |---|---|
 | `void destroy_locks(t_sim *sim, int n)` | global mutex を先頭 `n` 個 destroy(init 失敗時の巻き戻しにも使う) |
-| `void destroy_dongles(t_sim *sim, int n)` | 先頭 `n` 個の dongle の `lock` / `cond` を destroy、`heap_free` → 配列を free |
+| `void destroy_dongles(t_sim *sim, int n)` | 先頭 `n` 個の dongle を `heap_free` → 配列を free |
 | `void destroy_coders(t_sim *sim, int n)` | 先頭 `n` 人の `state_lock` を destroy → 配列を free |
-| `void cleanup_sim(t_sim *sim)` | `destroy_coders(N)` → `destroy_dongles(N)` → `destroy_locks(3)` |
+| `void cleanup_sim(t_sim *sim)` | `destroy_coders(N)` → `destroy_dongles(N)` → `destroy_locks(4)` |
 
 - `destroy_*` はすべて「先頭から n 個だけ壊す」形にして、init 失敗時の巻き戻しと正常終了の両方で同じ関数を使う。
 - 配列の free は `n` に関係なく必ず 1 回行い、free の後は `NULL` を入れる(2 回呼ばれても `free(NULL)` で安全)。
@@ -274,36 +276,35 @@ if (i == N - 1)                  ← (i + 1) % N が i より小さくなるの�
 
 ### 4.8 `dongle.c`(5 関数)
 
-待ちループを `request_dongles` に入れると 25 行を超えるので `wait_turn` に分けた。その分、`enqueue_request` は `scheduler.c` に移した(4.11)。
-
 | 関数 | 役割 |
 |---|---|
-| `int request_dongles(t_coder *c)` | deadline を読む → 両 dongle を lock → `enqueue_request` → `wait_turn`。取れたら 0、停止したら 1 |
-| `int wait_turn(t_coder *c)` | (両 dongle の lock 中に呼ぶ)取れるまで待つループ。取れたら unlock して 0、停止したら unlock して 1 |
-| `int can_take(t_coder *c)` | (lock 中に呼ぶ)両 heap の先頭が自分、両方 `!in_use`、両方 `now >= available_at`。`now` は 1 回だけ取得する |
-| `void take_both(t_coder *c)` | (lock 中に呼ぶ)両 heap から pop、両方 `in_use = 1` |
-| `void release_dongles(t_coder *c)` | lock → `in_use = 0`、`available_at = now + t_cooldown`(`now` は 1 回だけ取得)→ unlock → 両方の cond を broadcast |
+| `int request_dongles(t_coder *c)` | deadline を読む → `table_lock` 中に `new_request` → 両 heap に push → `wait_dongles`。取れたら 0、停止したら 1 |
+| `int wait_dongles(t_coder *c)` | `table_lock` を取って `can_take`。OK なら両 heap から `heap_remove`、両方 `in_use = 1` で 0。だめなら unlock → 停止なら 1 → `usleep(WAIT_STEP_US)` |
+| `int can_take(t_coder *c)` | (`table_lock` 中に呼ぶ)自分が `is_ready`、かつ両 heap の先頭が自分か「`is_ready` でない隣人」 |
+| `int is_ready(t_coder *c, long now)` | (`table_lock` 中に呼ぶ)その coder の 2 本が両方 `!in_use` かつ `now >= available_at` |
+| `void release_dongles(t_coder *c)` | `table_lock` 中に両方 `in_use = 0`、`available_at = now + t_cooldown` |
 
 ```
 request_dongles(c):
     lock(state_lock); deadline = last_compile_start + t_burnout; unlock
-    lock(first->lock); lock(second->lock)
-    enqueue_request(c, deadline)           ← scheduler.c
-    return wait_turn(c)
+    lock(table_lock)
+    req = new_request(c, deadline)         ← scheduler.c
+    push(first->queue, req); push(second->queue, req)
+    unlock(table_lock)
+    return wait_dongles(c)
 
-wait_turn(c):
+wait_dongles(c):
     while (1):
-        if can_take(c): take_both(c); unlock ×2; return 0
-        if is_stopped(sim): unlock ×2; return 1
-        unlock(second->lock)
-        make_timeout(&ts, WAIT_STEP_MS)
-        pthread_cond_timedwait(&first->cond, &first->lock, &ts)
-        lock(second->lock)              ← first は timedwait から戻った時点で再取得済み
+        lock(table_lock)
+        if can_take(c): heap_remove ×2; in_use = 1 ×2; unlock; return 0
+        unlock(table_lock)
+        if is_stopped(sim): return 1
+        usleep(WAIT_STEP_US)
 ```
 
-- 申し込み(ticket と push)は 1 回の compile につき 1 回だけ。起きるたびに行うのは `can_take` の確認だけ。
-- ticket を **dongle の lock 中に** 取るのは、「ticket の順番 = 実際に heap に入った順番」を保証するため。
-- 「lock 中に呼ぶ」関数には、定義の上にコメントでそう書いておく(lock と unlock が別の関数にある例外なので)。
+- 申し込み(ticket と push)は 1 回の compile につき 1 回だけ。
+- `is_stopped` は `table_lock` を離してから呼ぶ(lock を重ねて持たない)。
+- 「lock 中に呼ぶ」関数には、定義の上にコメントでそう書いておく。
 - 停止で抜けた場合、heap に自分のリクエストが残っても問題ない(以後誰も取得しないし、heap は最後にまとめて free される)。
 
 ### 4.9 `coder.c`(4 関数)
@@ -362,9 +363,9 @@ burnout の判定:`get_time_ms() - last_compile_start >= t_burnout`
 |---|---|
 | `int parse_scheduler(char *s)` | `"fifo"` → `SCH_FIFO`、`"edf"` → `SCH_EDF`、それ以外 → `-1` |
 | `long scheduler_key(int scheduler, long deadline, long ticket)` | heap に入れる key を返す |
-| `void enqueue_request(t_coder *c, long deadline)` | (両 dongle の lock 中に呼ぶ)`ticket_lock` で `ticket = next_ticket++` → `scheduler_key` で key を計算 → `t_req` を作って両 heap に push |
+| `t_req new_request(t_coder *c, long deadline)` | (`table_lock` 中に呼ぶ)`ticket_lock` で `ticket = next_ticket++` → `scheduler_key` で key を計算 → `t_req` を作って返す |
 
-`enqueue_request` は dongle.c の関数数(5 まで)を守るためにここへ移した。ticket を引いて key を決める「並び順を決める処理」なので、scheduler.c に置いても役割として自然。lock の順序は変わらない(dongle → dongle → `ticket_lock`)。
+`new_request` は ticket を引いて key を決める「並び順を決める処理」なので scheduler.c に置く。lock の順序は `table_lock` → `ticket_lock`。
 
 ```c
 int	parse_scheduler(char *s)
@@ -384,7 +385,7 @@ long	scheduler_key(int scheduler, long deadline, long ticket)
 }
 ```
 
-### 4.12 `heap.c`(5 関数)/ `heap_utils.c`(4 関数)— 作成済み・テスト済み
+### 4.12 `heap.c`(5 関数)/ `heap_utils.c`(5 関数)— 作成済み
 
 | 関数 | 役割 |
 |---|---|
@@ -397,6 +398,7 @@ long	scheduler_key(int scheduler, long deadline, long ticket)
 | `void sift_up(t_heap *h, int i)` | 親 `(i - 1) / 2` より小さい間、入れ替えて上へ |
 | `void sift_down(t_heap *h, int i)` | 子 `2i+1`, `2i+2` のうち小さい方と比べて、入れ替えて下へ |
 | `void swap_req(t_req *a, t_req *b)` | 入れ替え |
+| `void heap_remove(t_heap *h, int coder_id)` | その coder のリクエストを探して取り除く(最後の要素で埋めて `sift_down` → `sift_up`)。先頭が自分とは限らないので dongle.c はこちらを使う |
 
 容量は `cap = 2`(1 本の dongle を待つのは両隣の 2 人だけ)。ただし heap 自作が必須条件なので、sift は一般の heap として正しく書く。
 
@@ -404,7 +406,7 @@ long	scheduler_key(int scheduler, long deadline, long ticket)
 
 ## 5. ヘッダ `codexion.h` のプロトタイプ
 
-構造体と define は変更なし。プロトタイプは、定義しているファイルごとにコメントで区切って並べる(実際の `codexion.h` と同じ内容)。
+構造体:`t_dongle` から `lock` / `cond` を削除、`t_sim` に `table_lock` を追加。define:`WAIT_STEP_MS` → `WAIT_STEP_US 500`。プロトタイプは、定義しているファイルごとにコメントで区切って並べる(実際の `codexion.h` と同じ内容)。
 
 ```c
 /* codexion.c */
@@ -423,7 +425,7 @@ int		print_usage(void);
 /* scheduler.c */
 int		parse_scheduler(char *s);
 long	scheduler_key(int scheduler, long deadline, long ticket);
-void	enqueue_request(t_coder *c, long deadline);
+t_req	new_request(t_coder *c, long deadline);
 
 /* init.c */
 int		init_sim(t_sim *sim);
@@ -444,7 +446,6 @@ void	cleanup_sim(t_sim *sim);
 /* time.c */
 long	get_time_ms(void);
 void	smart_sleep(t_sim *sim, long ms);
-void	make_timeout(struct timespec *ts, long ms);
 
 /* log.c */
 int		is_stopped(t_sim *sim);
@@ -465,12 +466,13 @@ int		req_less(t_req *a, t_req *b);
 void	sift_up(t_heap *h, int i);
 void	sift_down(t_heap *h, int i);
 void	swap_req(t_req *a, t_req *b);
+void	heap_remove(t_heap *h, int coder_id);
 
 /* dongle.c */
 int		request_dongles(t_coder *c);
-int		wait_turn(t_coder *c);
+int		wait_dongles(t_coder *c);
 int		can_take(t_coder *c);
-void	take_both(t_coder *c);
+int		is_ready(t_coder *c, long now);
 void	release_dongles(t_coder *c);
 
 /* coder.c */
@@ -484,7 +486,6 @@ void	*monitor_routine(void *arg);
 int		check_coder(t_coder *c, int *all_done);
 ```
 
-※ Linux で `struct timespec` が見つからない場合は `# include <time.h>` を足す(今のところ `<pthread.h>` 経由で見えている)。
 
 ---
 
@@ -499,16 +500,16 @@ int		check_coder(t_coder *c, int *all_done);
 
 | mutex | 守っているもの | 使う人 |
 |---|---|---|
-| `dongle.lock` | `in_use`, `available_at`, `queue` | coder |
+| `sim.table_lock` | 全 dongle の `in_use`, `available_at`, `queue` | coder |
 | `coder.state_lock` | `last_compile_start`, `compile_count` | その coder, monitor |
 | `sim.stop_lock` | `stop` | 全員 |
 | `sim.print_lock` | 標準出力 | 全員 |
 | `sim.ticket_lock` | `next_ticket` | coder |
 
-### 6.2 lock の順序(この 3 本以外の順序で取らない)
+### 6.2 lock の順序(これ以外の組み合わせで重ねて取らない)
 
 ```
-dongle(index 小) → dongle(index 大) → ticket_lock / stop_lock
+table_lock → ticket_lock
 print_lock → stop_lock
 state_lock は単独で取る(他の lock を持ったまま取らない、持ったまま他を取らない)
 ```
@@ -588,13 +589,13 @@ re: fclean all
 | 1 | Makefile + parse の小修正 + scheduler.c | 7. の表のケースを全部試す | ✅ |
 | 2 | time.c | `smart_sleep(200)` の前後で差がほぼ 200 になるか | ✅ |
 | 3 | heap.c + heap_utils.c | テスト用 main で fifo 順、edf 順、同点のケースを確認 | ✅ |
-| 4 | init.c + init_coders.c + cleanup.c | スレッドなしで init → cleanup してリークがないか。失敗経路も確認 | ✅(main への組み込みはまだ) |
-| 5 | monitor.c + `start_threads` + 仮の `coder_routine`(何もせず停止を待つ) | 全員が `time_to_burnout` で burnout し、10ms 以内にログが出て、join → cleanup でリーク 0 | ⬜ |
-| 6 | dongle.c + `enqueue_request`(scheduler.c)+ coder.c | 回数指定で全員が回るか、デッドロックしないか、回数で止まるか | ⬜ |
-| 7 | 1 人のケース、cooldown、スレッド起動失敗時の処理 | 10. のテストケース | ⬜ |
-| 8 | tsan / helgrind / drd / リーク / Norm | 10. のツール | ⬜ |
+| 4 | init.c + init_coders.c + cleanup.c | スレッドなしで init → cleanup してリークがないか。失敗経路も確認 | ✅ |
+| 5 | monitor.c + `start_threads` + 仮の `coder_routine`(何もせず停止を待つ) | 全員が `time_to_burnout` で burnout し、10ms 以内にログが出て、join → cleanup でリーク 0 | ✅ |
+| 6 | dongle.c + `new_request`(scheduler.c)+ coder.c | 回数指定で全員が回るか、デッドロックしないか、回数で止まるか | ✅ |
+| 7 | 1 人のケース、cooldown、スレッド起動失敗時の処理 | 10. のテストケース | 🔶 10.1 は `800` の 2 ケース以外すべて OK(下記)。起動失敗の経路は未確認 |
+| 8 | tsan / helgrind / drd / リーク / Norm | 10. のツール | ✅(Linux。tsan は `setarch -R` が必要) |
 | 9 | LIFO の recode を一度練習して戻す | 11. の手順 | ⬜ |
-| 10 | README | 12. | ⬜ |
+| 10 | README | 12. | ✅(英語。AI の使い方の欄は要確認) |
 
 monitor を dongle / coder より先に作るのは、そうしておくと以後のテストが burnout か回数達成で自動的に終わり、join → cleanup まで通しで確認できるため。
 
@@ -611,7 +612,9 @@ monitor を dongle / coder より先に作るのは、そうしておくと以�
 | `./codexion 5 2000 200 200 200 7 0 edf` | burnout なし。全員 7 回で自動終了 |
 | `./codexion 5 500 200 200 200 10 0 fifo` | 500 付近(+10ms 以内)で burnout。**それが最後の行** |
 | `./codexion 5 3000 200 200 200 10 400 fifo` | burnout なし。返却から 400ms 以内に同じ dongle が取られていない |
-| `./codexion 5 3000 200 200 200 10 800 fifo` と `edf` | 両方完走。取得順が異なり得る |
+| `./codexion 5 3000 200 200 200 10 800 fifo` と `edf` | 両方完走。取得順が異なり得る ⚠️ 現状は 3000〜7000 付近で burnout する(下記) |
+
+**`800` のケースについて**:dongle 1 本は「compile 200 + cooldown 800 = 1000ms」に 1 回しか使えない。5 人の輪で隣同士が 1000ms ずつずれる必要があるので、理論上の最短周期は 2500ms(< 3000ms なので不可能ではない)。ただし、それを実現するには先を見越して「今は空いていても取らない」判断が必要で、空いたら取る方式(fifo / edf とも)では 3000ms を超えることがある。1ms 刻みのシミュレーションでも、1 本ずつ取る方式・2 本同時に取る方式とも同じ結果だった。
 
 ### 10.2 ログで確認すること
 

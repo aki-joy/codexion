@@ -27,3 +27,18 @@ long	scheduler_key(int scheduler, long deadline, long ticket)
 		return (deadline);
 	return (ticket);
 }
+
+t_req	new_request(t_coder *c, long deadline)
+{
+	t_req	req;
+	t_sim	*sim;
+
+	sim = c->sim;
+	pthread_mutex_lock(&sim->ticket_lock);
+	req.ticket = sim->next_ticket;
+	sim->next_ticket++;
+	pthread_mutex_unlock(&sim->ticket_lock);
+	req.coder_id = c->id;
+	req.key = scheduler_key(sim->cfg.scheduler, deadline, req.ticket);
+	return (req);
+}
