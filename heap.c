@@ -40,15 +40,6 @@ int	heap_push(t_heap *h, t_req req)
 	return (0);
 }
 
-void	heap_pop(t_heap *h)
-{
-	if (h->size == 0)
-		return ;
-	h->size--;
-	h->data[0] = h->data[h->size];
-	sift_down(h, 0);
-}
-
 t_req	*heap_top(t_heap *h)
 {
 	if (h->size == 0)

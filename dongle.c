@@ -12,6 +12,10 @@
 
 #include "codexion.h"
 
+static int	wait_dongles(t_coder *c);
+static int	can_take(t_coder *c);
+static int	is_ready(t_coder *c, long now);
+
 int	request_dongles(t_coder *c)
 {
 	long	deadline;
@@ -28,7 +32,7 @@ int	request_dongles(t_coder *c)
 	return (wait_dongles(c));
 }
 
-int	wait_dongles(t_coder *c)
+static int	wait_dongles(t_coder *c)
 {
 	while (1)
 	{
@@ -49,12 +53,7 @@ int	wait_dongles(t_coder *c)
 	}
 }
 
-/*
-** called with table_lock held.
-** both dongles must be free, and no waiting neighbour with a higher
-** priority may be able to start right now.
-*/
-int	can_take(t_coder *c)
+static int	can_take(t_coder *c)
 {
 	t_req	*top;
 	long	now;
@@ -73,8 +72,7 @@ int	can_take(t_coder *c)
 	return (1);
 }
 
-/* called with table_lock held */
-int	is_ready(t_coder *c, long now)
+static int	is_ready(t_coder *c, long now)
 {
 	if (c->first->in_use || c->second->in_use)
 		return (0);

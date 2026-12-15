@@ -12,6 +12,8 @@
 
 #include "codexion.h"
 
+static long	scheduler_key(int scheduler, long deadline, long ticket);
+
 int	parse_scheduler(char *s)
 {
 	if (strcmp(s, "fifo") == 0)
@@ -21,7 +23,7 @@ int	parse_scheduler(char *s)
 	return (-1);
 }
 
-long	scheduler_key(int scheduler, long deadline, long ticket)
+static long	scheduler_key(int scheduler, long deadline, long ticket)
 {
 	if (scheduler == SCH_EDF)
 		return (deadline);

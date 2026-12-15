@@ -12,7 +12,10 @@
 
 #include "codexion.h"
 
-int	req_less(t_req *a, t_req *b)
+static int	req_less(t_req *a, t_req *b);
+static void	swap_req(t_req *a, t_req *b);
+
+static int	req_less(t_req *a, t_req *b)
 {
 	if (a->key < b->key)
 		return (1);
@@ -21,7 +24,7 @@ int	req_less(t_req *a, t_req *b)
 	return (a->ticket < b->ticket);
 }
 
-void	swap_req(t_req *a, t_req *b)
+static void	swap_req(t_req *a, t_req *b)
 {
 	t_req	tmp;
 

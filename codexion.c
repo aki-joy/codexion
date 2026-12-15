@@ -12,6 +12,9 @@
 
 #include "codexion.h"
 
+static int	start_threads(t_sim *sim);
+static void	join_coders(t_sim *sim, int n);
+
 int	main(int argc, char **argv)
 {
 	t_sim	sim;
@@ -29,7 +32,7 @@ int	main(int argc, char **argv)
 	return (ret);
 }
 
-int	start_threads(t_sim *sim)
+static int	start_threads(t_sim *sim)
 {
 	int	i;
 
@@ -58,7 +61,7 @@ int	start_threads(t_sim *sim)
 	return (0);
 }
 
-void	join_coders(t_sim *sim, int n)
+static void	join_coders(t_sim *sim, int n)
 {
 	int	i;
 

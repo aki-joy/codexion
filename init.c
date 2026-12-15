@@ -12,6 +12,10 @@
 
 #include "codexion.h"
 
+static int	init_locks(t_sim *sim);
+static int	init_dongles(t_sim *sim);
+static int	init_one_dongle(t_dongle *d);
+
 int	init_sim(t_sim *sim)
 {
 	if (init_locks(sim))
@@ -30,7 +34,7 @@ int	init_sim(t_sim *sim)
 	return (0);
 }
 
-int	init_locks(t_sim *sim)
+static int	init_locks(t_sim *sim)
 {
 	sim->stop = 0;
 	sim->next_ticket = 0;
@@ -54,7 +58,7 @@ int	init_locks(t_sim *sim)
 	return (0);
 }
 
-int	init_dongles(t_sim *sim)
+static int	init_dongles(t_sim *sim)
 {
 	int	i;
 
@@ -74,7 +78,7 @@ int	init_dongles(t_sim *sim)
 	return (0);
 }
 
-int	init_one_dongle(t_dongle *d)
+static int	init_one_dongle(t_dongle *d)
 {
 	d->in_use = 0;
 	d->available_at = 0;

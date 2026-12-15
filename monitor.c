@@ -12,6 +12,8 @@
 
 #include "codexion.h"
 
+static int	check_coder(t_coder *c, int *all_done);
+
 void	*monitor_routine(void *arg)
 {
 	t_sim	*sim;
@@ -41,7 +43,7 @@ void	*monitor_routine(void *arg)
 	}
 }
 
-int	check_coder(t_coder *c, int *all_done)
+static int	check_coder(t_coder *c, int *all_done)
 {
 	long	last;
 	int		count;

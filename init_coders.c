@@ -12,6 +12,8 @@
 
 #include "codexion.h"
 
+static int	init_one_coder(t_sim *sim, int i);
+
 int	init_coders(t_sim *sim)
 {
 	int	i;
@@ -32,7 +34,7 @@ int	init_coders(t_sim *sim)
 	return (0);
 }
 
-int	init_one_coder(t_sim *sim, int i)
+static int	init_one_coder(t_sim *sim, int i)
 {
 	t_coder	*c;
 	int		n;

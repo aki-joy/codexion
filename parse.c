@@ -12,6 +12,9 @@
 
 #include "codexion.h"
 
+static int	check_digit(char **argv);
+static void	parse_args(char **argv, t_config *configs);
+
 int	args_validator(int argc, char **argv, t_config *configs)
 {
 	if (argc != 9)
@@ -30,7 +33,7 @@ int	args_validator(int argc, char **argv, t_config *configs)
 	return (0);
 }
 
-int	check_digit(char **argv)
+static int	check_digit(char **argv)
 {
 	int	i;
 	int	j;
@@ -55,7 +58,7 @@ int	check_digit(char **argv)
 	return (0);
 }
 
-void	parse_args(char **argv, t_config *configs)
+static void	parse_args(char **argv, t_config *configs)
 {
 	configs->n_coders = atoi(argv[1]);
 	configs->t_burnout = atoi(argv[2]);

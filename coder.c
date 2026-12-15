@@ -12,6 +12,10 @@
 
 #include "codexion.h"
 
+static void	*solo_routine(t_coder *c);
+static int	do_compile(t_coder *c);
+static void	do_refactor(t_coder *c);
+
 void	*coder_routine(void *arg)
 {
 	t_coder	*c;
@@ -30,14 +34,14 @@ void	*coder_routine(void *arg)
 	return (NULL);
 }
 
-void	*solo_routine(t_coder *c)
+static void	*solo_routine(t_coder *c)
 {
 	print_log(c, MSG_TAKE);
 	smart_sleep(c->sim, c->sim->cfg.t_burnout + 10);
 	return (NULL);
 }
 
-int	do_compile(t_coder *c)
+static int	do_compile(t_coder *c)
 {
 	if (request_dongles(c))
 		return (1);
@@ -55,7 +59,7 @@ int	do_compile(t_coder *c)
 	return (0);
 }
 
-void	do_refactor(t_coder *c)
+static void	do_refactor(t_coder *c)
 {
 	print_log(c, MSG_REFACTOR);
 	smart_sleep(c->sim, c->sim->cfg.t_refactor);
